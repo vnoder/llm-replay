@@ -113,6 +113,16 @@ DEEPSEEK_API_KEY=sk-xxx node scripts/record-api-cases.mjs    # API 级批量录�
 DEEPSEEK_API_KEY=sk-xxx node scripts/record-agent-cases.mjs  # pi agent 级批量录制
 ```
 
+性能基准（把回放服务当虚拟 LLM，测客户端 agent 自身开销，零上游流量）：
+
+```bash
+node scripts/bench-pi.mjs                    # 7 个 agent 用例 × instant/original × 5 次
+node scripts/bench-pi.mjs --cases 001 --paces instant --reps 1   # 单用例冒烟
+node scripts/bench-pi.mjs --restore          # 只把夹具恢复成录制时的初始状态
+```
+
+结果写入 `perf/results/pi-bench-<时间戳>.json`（逐次原始数据）与同名 `.md`（汇总表 + 结论 + 局限）。
+
 录制新用例：`llm-replay record -o assets --tag <用途>`，录完补 README 与夹具。
 兼容旧的扁平命名（`NNN.jsonl` / `NNN-含义.jsonl` 与用例目录混用，序号统一续接）。
 
