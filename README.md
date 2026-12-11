@@ -150,6 +150,7 @@ llm-replay replay -f session.jsonl --on-miss proxy \
 | `--on-miss <mode>` | `404` | `404`：返回 OpenAI 风格错误 JSON；`proxy`：转发到 `-u` 指定的真实上游（响应不录制） |
 | `-u, --upstream <url>` | | `--on-miss proxy` 时的上游地址 |
 | `--api-key <key>` | | proxy 转发时覆盖上游 Authorization |
+| `--seq-check` | 关 | `sequence` 模式下校验「即将回放的这条」与当前请求的结构是否一致：method/path、`model`、`tools` 数量、是否摘要请求（末条 user 含 `<conversation>`）、末条 user 消息前 24 字符。不一致返回 **409** 并**停在原位**（不消费该条），用于发现「压缩时机变了导致回放错位」这类静默错误 |
 | `--no-log` | | 不打印命中/未命中日志 |
 
 回放命中的响应带 `x-llm-replay: hit:<id>` 响应头，便于调试。
@@ -196,6 +197,7 @@ llm-replay inspect -f assets            # 整个录制目录
 - **哈希稳定**：body 解析为 JSON 后递归排序 key 再序列化，录制与回放两端对同一请求得到相同哈希；请求参数 key 顺序不同不影响匹配。
 - **SSE 保真**：chunk 保留原始字节（含 `data:`/`event:` 行、`\r\n` 换行、注释行与分隔空行），回放时原样重发，客户端看到的事件序列与上游逐字节一致；`t` 偏移用于还原节奏。
 - **脱敏**：请求头只存 `content-type`/`accept`，绝不落盘 `Authorization`。
+- **长行安全**：读取按 64 KiB 分块，但用 `StringDecoder` 增量解码，跨块的多字节字符（中文/emoji）不会被截成 U+FFFD；单行超过 256 KiB（几十万汉字的长会话）也照常读回。
 
 ## 与 OpenAI SDK 配合
 
@@ -239,5 +241,6 @@ demo/
 - **多轮 agent 会话请用 `-m sequence`**：LLM 输出本身不可复现（实测 DeepSeek 两次生成的 tool_call ID 与措辞都不同），第二轮起的请求会嵌入模型上一轮的随机输出，哈希必然对不上。sequence 模式忽略请求内容按序回放，实测可完整重放 pi agent 的 read/edit/bash 多轮工具调用对话，且 agent 会真实重执行录制的工具调用（副作用可复现）。
 - **sequence 回放的副作用依赖录制时路径**：模型生成的工具调用常含绝对路径（如 `edit D:/xxx/calc.js`），回放时这些编辑会落到录制时的原路径上；换目录运行对话仍逐字一致，但文件副作用位置不变。用例夹具需在 README 标注录制时的工作路径。
 - 序列模式适合"按剧本跑一遍"的集成测试；哈希模式适合随机顺序的请求。
+- **sequence 模式建议加 `--seq-check`**：回放本身不看请求内容，一旦客户端的请求结构变了（工具集改了、压缩触发点变了），它会"错位但不报错"。加上校验后结构不一致直接 409 并停在原位，比跑完再对结论便宜得多。基准脚本与长会话用例都应打开。
 - 录制是**追加写**：重复使用同一 `-o` 文件会累积条目；回放时同哈希多条会轮转命中。
 - Windows 提示：Git Bash 下对后台 node 进程发 `kill -INT` 常常无效，会留下占端口的僵尸服务器、甚至两个实例交错写同一 JSONL。录制/回放结束后用 `taskkill /PID <pid> /F`（或任务管理器）确认进程已退出，再进行下一步。

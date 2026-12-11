@@ -48,6 +48,9 @@ replay 选项:
       --on-miss <mode>     未命中策略：404（默认）或 proxy=转发到 --upstream
   -u, --upstream <url>     --on-miss proxy 时的真实上游地址
       --api-key <key>      proxy 转发时覆盖上游 Authorization
+      --seq-check          sequence 模式下校验请求与录制结构是否一致（path、model、
+                           tools 数量、是否摘要请求、末条 user 前缀）；不一致返回 409
+                           并停在原位，避免"错位了还静默回放"
       --no-log             不打印命中/未命中日志
 
 inspect 选项:
@@ -216,16 +219,18 @@ async function main(): Promise<void> {
     const upstream = flags.get('u') ?? flags.get('upstream');
     const apiKey = typeof flags.get('api-key') === 'string' ? String(flags.get('api-key')) : undefined;
     const log = flags.get('no-log') !== true;
+    const seqCheck = flags.get('seq-check') === true;
 
     const started = await startReplayServer({
       port, host, file, match, pace, speed, onMiss,
       upstream: typeof upstream === 'string' && upstream.length > 0 ? upstream : undefined,
-      apiKey, log,
+      apiKey, log, seqCheck,
     });
     const missDesc = onMiss === 'proxy' ? `未命中转发 ${upstream}` : '未命中返回 404';
     console.log(
       `[llm-replay] 回放模式已启动 http://${host ?? '127.0.0.1'}:${started.port}  ` +
-        `(文件: ${file}, match=${match}, pace=${pace}${pace === 'original' && speed !== 1 ? ` x${speed}` : ''}, ${missDesc})`,
+        `(文件: ${file}, match=${match}, pace=${pace}${pace === 'original' && speed !== 1 ? ` x${speed}` : ''}, ${missDesc}` +
+        `${seqCheck ? ', seq-check=on' : ''})`,
     );
     holdForever([started.close]);
     return;

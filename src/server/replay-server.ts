@@ -24,6 +24,69 @@ export interface ReplayServerOptions {
   /** onMiss=proxy 时覆盖上游 Authorization */
   apiKey?: string;
   log?: boolean;
+  /**
+   * sequence 模式下是否校验「即将回放的这条」与当前请求是否属于同一类请求。
+   * 默认关：录制本身不可复现（模型输出的 tool_call id / 措辞每次不同），内容不会逐字节相同；
+   * 打开后只比对结构性特征（path、tools 数量、是否摘要请求、末条 user 消息前缀），
+   * 一旦不一致就报错并停在原位，避免"错位了还静默回放"。
+   */
+  seqCheck?: boolean;
+}
+
+/** 结构特征抽取：只比这些与"这是哪种请求"相关的东西，不比模型生成的文本全文。 */
+function toolsCount(body: unknown): number {
+  const b = body as { tools?: unknown } | null;
+  return Array.isArray(b?.tools) ? b.tools.length : 0;
+}
+
+function lastUserText(body: unknown): string {
+  const msgs = (body as { messages?: unknown } | null)?.messages;
+  if (!Array.isArray(msgs)) return '';
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i] as { role?: string; content?: unknown };
+    if (m?.role !== 'user') continue;
+    if (typeof m.content === 'string') return m.content;
+    if (Array.isArray(m.content)) {
+      return m.content
+        .map((p) => (typeof p === 'string' ? p : typeof (p as { text?: unknown })?.text === 'string' ? (p as { text: string }).text : ''))
+        .join('');
+    }
+    return '';
+  }
+  return '';
+}
+
+function isSummaryRequest(body: unknown): boolean {
+  return lastUserText(body).includes('<conversation>');
+}
+
+/** 返回不一致项的中文描述；空数组 = 结构一致。 */
+function describeMismatch(entry: RecordEntry, method: string, path: string, body: unknown): string[] {
+  const out: string[] = [];
+  const exp = entry.request;
+  if (exp.method.toUpperCase() !== method.toUpperCase()) out.push(`method: 录制=${exp.method} 实际=${method}`);
+  if (exp.path !== path) out.push(`path: 录制=${exp.path} 实际=${path}`);
+
+  const expBody = exp.body;
+  const expModel = (expBody as { model?: unknown } | null)?.model;
+  const gotModel = (body as { model?: unknown } | null)?.model;
+  if (expModel !== gotModel) out.push(`model: 录制=${String(expModel)} 实际=${String(gotModel)}`);
+
+  const expTools = toolsCount(expBody);
+  const gotTools = toolsCount(body);
+  if (expTools !== gotTools) out.push(`tools 数量: 录制=${expTools} 实际=${gotTools}`);
+
+  const expSummary = isSummaryRequest(expBody);
+  const gotSummary = isSummaryRequest(body);
+  if (expSummary !== gotSummary) out.push(`是否摘要请求: 录制=${expSummary} 实际=${gotSummary}`);
+
+  // 摘要请求整段历史本来就是新的，只比前缀；普通请求比末条 user 消息的前 24 个字符
+  if (!expSummary && !gotSummary) {
+    const expPrefix = lastUserText(expBody).slice(0, 24);
+    const gotPrefix = lastUserText(body).slice(0, 24);
+    if (expPrefix !== gotPrefix) out.push(`末条 user 前缀: 录制=${JSON.stringify(expPrefix)} 实际=${JSON.stringify(gotPrefix)}`);
+  }
+  return out;
 }
 
 /**
@@ -64,7 +127,18 @@ export async function startReplayServer(opts: ReplayServerOptions): Promise<Star
 
       let entry: RecordEntry | undefined;
       if (match === 'sequence') {
-        entry = seqCursor < entries.length ? entries[seqCursor++] : undefined;
+        const next = seqCursor < entries.length ? entries[seqCursor] : undefined;
+        if (next && opts.seqCheck) {
+          const diffs = describeMismatch(next, method, path, body);
+          if (diffs.length > 0) {
+            // 停在原位不前进：停在错位点比"放过去然后结论全错"安全
+            if (log) console.log(`[llm-replay replay] MISMATCH ${next.id} ${method} ${path} · ${diffs.join('; ')}`);
+            sendJsonError(res, 409, `sequence 回放与录制结构不一致（${next.id}）：${diffs.join('; ')}`);
+            return;
+          }
+        }
+        if (next) seqCursor++;
+        entry = next;
       } else {
         const hash = hashRequest(method, path, body);
         const list = byHash.get(hash);

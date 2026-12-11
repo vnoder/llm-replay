@@ -427,3 +427,57 @@ test('用例目录录制 -> 用例库整体回放', async (t) => {
   assert.equal((await req(all.port, '/x')).status, 404, '两条放完应 404');
   await all.close();
 });
+
+test('sequence 回放的结构校验：错位时 409，且不前进', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'llm-replay-seq-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'seq.jsonl');
+
+  const toolsOf = (n: number) =>
+    Array.from({ length: n }, (_, k) => ({ type: 'function', function: { name: `f${k}` } }));
+  const record = (i: number, tools: number, prompt: string) =>
+    JSON.stringify({
+      id: `rec-${String(i).padStart(6, '0')}`,
+      hash: `h${i}`,
+      ts: 0,
+      request: {
+        method: 'POST',
+        path: '/v1/chat/completions',
+        headers: {},
+        body: { model: 'gpt-test', stream: false, tools: toolsOf(tools), messages: [{ role: 'user', content: prompt }] },
+      },
+      response: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { id: `c${i}`, choices: [{ message: { role: 'assistant', content: `answer-${i}` } }] },
+      },
+    });
+  writeFileSync(file, [record(1, 2, '第一轮问题'), record(2, 2, '第二轮问题')].join('\n') + '\n', 'utf8');
+
+  const srv = await startReplayServer({ port: 0, file, match: 'sequence', pace: 'instant', log: false, seqCheck: true });
+  t.after(() => srv.close());
+
+  const body = (tools: number, prompt: string) =>
+    JSON.stringify({ model: 'gpt-test', stream: false, tools: toolsOf(tools), messages: [{ role: 'user', content: prompt }] });
+  const post = (b: string) =>
+    req(srv.port, '/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: b });
+
+  // tools 数量变了 → 409，并且原地不动
+  const bad = await post(body(5, '第一轮问题'));
+  assert.equal(bad.status, 409);
+  assert.match((await jsonOf(bad)).error.message, /tools 数量/);
+
+  // 同一请求，修正后应放行第一条
+  const ok1 = await post(body(2, '第一轮问题'));
+  assert.equal(ok1.status, 200);
+  assert.equal((await jsonOf(ok1)).choices[0].message.content, 'answer-1');
+
+  // 末条 user 前缀对不上 → 409，仍未前进到第二条
+  const bad2 = await post(body(2, '完全不同的新问题'));
+  assert.equal(bad2.status, 409);
+  assert.match((await jsonOf(bad2)).error.message, /末条 user 前缀/);
+
+  const ok2 = await post(body(2, '第二轮问题'));
+  assert.equal(ok2.status, 200);
+  assert.equal((await jsonOf(ok2)).choices[0].message.content, 'answer-2');
+});
