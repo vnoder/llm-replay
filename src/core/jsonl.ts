@@ -1,6 +1,7 @@
 import { createWriteStream } from 'node:fs';
 import { mkdir, open, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import type { RecordEntry } from './types.js';
 
 /**
@@ -174,10 +175,13 @@ async function readJsonlFile(file: string, idPrefix = ''): Promise<RecordEntry[]
     const entries: RecordEntry[] = [];
     let leftover = '';
     const buffer = Buffer.alloc(1 << 16);
+    // 逐块解码必须走 StringDecoder：直接 buffer.toString('utf8', 0, n) 会在
+    // 64 KiB 边界把多字节字符（中文/emoji）切成两半，变成 U+FFFD 且不报错。
+    const decoder = new StringDecoder('utf8');
     for (;;) {
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
       if (bytesRead === 0) break;
-      leftover += buffer.toString('utf8', 0, bytesRead);
+      leftover += decoder.write(buffer.subarray(0, bytesRead));
       const lines = leftover.split('\n');
       leftover = lines.pop() ?? '';
       for (const line of lines) {
@@ -192,6 +196,8 @@ async function readJsonlFile(file: string, idPrefix = ''): Promise<RecordEntry[]
         }
       }
     }
+    // 文件末尾可能残留半个字符的字节，交给 end() 补齐或替换
+    leftover += decoder.end();
     const tail = leftover.trim();
     if (tail) {
       try {

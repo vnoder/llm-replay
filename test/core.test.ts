@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SseParser } from '../src/core/sse.js';
 import { stableStringify, hashRequest } from '../src/core/stable.js';
+import { readJsonl } from '../src/core/jsonl.js';
 
 test('SseParser 按事件切分并保留原文（含分隔空行）', () => {
   const p = new SseParser();
@@ -46,4 +50,34 @@ test('hashRequest 对同构请求稳定，对不同请求不同', () => {
   const h3 = hashRequest('POST', '/v1/chat/completions', { model: 'gpt-4', messages: [{ role: 'user', content: 'ho' }] });
   assert.equal(h1, h2);
   assert.notEqual(h1, h3);
+});
+
+test('readJsonl 在 64 KiB 块边界上不切断多字节字符', async () => {
+  // 让第 2 行的第一个汉字恰好跨在读缓冲的 65536 字节边界上：
+  // 旧实现按块 toString('utf8') 会把该字符变成 U+FFFD，且 JSON.parse 仍然成功，静默损坏。
+  const ascii = 'x'.repeat(65502); // 15 前缀 + 65502 + 2 闭合 + 1 换行 = 65520
+  const filler = `{"id":"a","t":"${ascii}"}\n`;
+  assert.equal(Buffer.byteLength(filler), 65520, '第 2 行必须从 65520 开始，才能切开第 65536 字节处的汉字');
+
+  const zh = '中文回放测试'.repeat(8);
+  const line2 = `{"id":"b","t":"${zh}"}\n`;
+  const dir = mkdtempSync(join(tmpdir(), 'llm-replay-jsonl-'));
+  const file = join(dir, 'long.jsonl');
+  writeFileSync(file, filler + line2, 'utf8');
+
+  const entries = await readJsonl(file);
+  assert.equal(entries.length, 2);
+  assert.equal((entries[1] as unknown as { t: string }).t, zh);
+  assert.ok(!JSON.stringify(entries).includes('\uFFFD'), '不应出现替换字符');
+});
+
+test('readJsonl 能读回超过多个块的超长行（>256 KiB）', async () => {
+  const big = '长'.repeat(90_000); // 270 KB
+  const dir = mkdtempSync(join(tmpdir(), 'llm-replay-jsonl-'));
+  const file = join(dir, 'huge.jsonl');
+  writeFileSync(file, `{"id":"rec-000001","t":"${big}"}\n`, 'utf8');
+
+  const entries = await readJsonl(file);
+  assert.equal(entries.length, 1);
+  assert.equal((entries[0] as unknown as { t: string }).t, big);
 });
