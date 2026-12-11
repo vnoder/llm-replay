@@ -11,7 +11,7 @@ subagent 编排用例：模拟编排器先调 planner 会话产出执行计划�
 ## 回放
 
 ```bash
-node dist/src/cli.js replay -p 8788 -f assets/agent-two-phase -m sequence --pace instant
+node dist/src/cli.js replay -p 8788 -f assets/020-agent-two-phase -m sequence --pace instant
 ```
 
 ## 测试步骤

@@ -11,7 +11,7 @@ agent 只读检索用例：在多文件小代码库中定位负责某功能的�
 ## 回放
 
 ```bash
-node dist/src/cli.js replay -p 8788 -f assets/agent-grep-find -m sequence --pace instant
+node dist/src/cli.js replay -p 8788 -f assets/016-agent-grep-find -m sequence --pace instant
 ```
 
 ## 测试步骤

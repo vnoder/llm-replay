@@ -11,7 +11,7 @@ agent 综合用例：读取带错的 config.json → edit 修复非法语法并�
 ## 回放
 
 ```bash
-node dist/src/cli.js replay -p 8788 -f assets/agent-read-edit-run -m sequence --pace instant
+node dist/src/cli.js replay -p 8788 -f assets/019-agent-read-edit-run -m sequence --pace instant
 ```
 
 ## 测试步骤

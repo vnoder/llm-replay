@@ -11,7 +11,7 @@ agent 创建型用例：用 write 从零创建 hello.js 并用 bash 运行验证
 ## 回放
 
 ```bash
-node dist/src/cli.js replay -p 8788 -f assets/agent-write-file -m sequence --pace instant
+node dist/src/cli.js replay -p 8788 -f assets/017-agent-write-file -m sequence --pace instant
 ```
 
 ## 测试步骤

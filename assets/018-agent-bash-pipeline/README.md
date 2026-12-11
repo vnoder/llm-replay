@@ -11,7 +11,7 @@ agent 命令型用例：用 bash 管道（sort/uniq 等）统计词频 Top3，�
 ## 回放
 
 ```bash
-node dist/src/cli.js replay -p 8788 -f assets/agent-bash-pipeline -m sequence --pace instant
+node dist/src/cli.js replay -p 8788 -f assets/018-agent-bash-pipeline -m sequence --pace instant
 ```
 
 ## 测试步骤
